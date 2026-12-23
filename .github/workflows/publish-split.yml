@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: Source run id containing sheng-macos-27 artifact
+        description: Source run id containing sheng-macos-27-16k artifact
         type: string
         required: true
-        default: '44220867849'
+        default: '51357598716'
 
 permissions:
   contents: write
@@ -30,25 +30,30 @@ jobs:
         run: |
           set -euxo pipefail
           URL=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" \
-            --jq '.artifacts[] | select(.name=="sheng-macos-27") | .archive_download_url')
+            --jq '.artifacts[] | select(.name=="sheng-macos-27-16k") | .archive_download_url')
           test -n "$URL"
-          curl -fL --retry 5 --retry-delay 5 -H "Authorization: Bearer $GH_TOKEN" "$URL" -o sheng-macos-27.zip
-          ls -lh sheng-macos-27.zip
-          unzip -t sheng-macos-27.zip > /dev/null
+          curl -fL --retry 5 --retry-delay 5 -H "Authorization: Bearer $GH_TOKEN" "$URL" -o sheng-macos-27-16k.zip
+          ls -lh sheng-macos-27-16k.zip
+          unzip -t sheng-macos-27-16k.zip > /dev/null
       - name: Split into <2GB parts and upload to Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euxo pipefail
-          # 分成 1800MB 的分卷（Release 单文件上限 2GB）
           mkdir parts
-          split -b 1800m -d -a 2 sheng-macos-27.zip parts/sheng-macos-27.part
+          split -b 1800m -d -a 2 sheng-macos-27-16k.zip parts/sheng-macos-27-16k.part
           ls -lh parts/
-          # 立一个 manifest 记录原始大小与分卷数
-          (echo "sheng-macos-27.zip"; stat -c %s sheng-macos-27.zip; ls parts/) > manifest.txt
-          # 复用已建的 release（450340793），tag = sheng-macos-27
+          (echo "sheng-macos-27-16k.zip"; stat -c %s sheng-macos-27-16k.zip; ls parts/) > manifest.txt
+          TAG="sheng-macos-27-16k"
+          if ! curl -sf -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > /dev/null; then
+            curl -fL -X POST -H "Authorization: Bearer $GH_TOKEN" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/releases" \
+              -H "Content-Type: application/json" \
+              -d "{\"tag_name\":\"$TAG\",\"name\":\"sheng macOS 27 (16k, upstream v1.0.0 2026-12-23)\",\"body\":\"Built from upstream UniXNU/UniXNU-sheng v1.0.0 + UniXNU core latest. Run: ${RUN_ID:-51357598716}\"}" > /dev/null
+          fi
           UPLOAD_URL=$(curl -sf -H "Authorization: Bearer $GH_TOKEN" \
-            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/sheng-macos-27" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$TAG" \
             | python3 -c "import json,sys; print(json.load(sys.stdin)['upload_url'].split('{')[0])")
           echo "upload url: $UPLOAD_URL"
           curl -fL -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: text/plain" \
@@ -62,8 +67,4 @@ jobs:
             echo "done $name"
           done
           echo "=== RELEASE PAGE ==="
-          echo "https://github.com/$GITHUB_REPOSITORY/releases/tag/sheng-macos-27"
-          echo "=== DOWNLOAD URLS ==="
-          curl -sf -H "Authorization: Bearer $GH_TOKEN" \
-            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/sheng-macos-27" \
-            | python3 -c "import json,sys; [print(a['browser_download_url']) for a in json.load(sys.stdin)['assets']]"
+          echo "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
