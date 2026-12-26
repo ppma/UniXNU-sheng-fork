@@ -52,19 +52,19 @@ jobs:
               attached = plistlib.loads(subprocess.check_output([
                   'hdiutil', 'attach', '-imagekey', 'diskimage-class=CRawDiskImage',
                   '-nomount', '-nobrowse', '-plist', str(raw)]))
-              physical, containers = set(), set()
+              import re
+              whole = []
               for entry in attached.get('system-entities', []):
                   dev = entry.get('dev-entry', '')
-                  if not dev.startswith('/dev/disk'):
+                  if not re.fullmatch(r'/dev/disk[0-9]+', dev):
                       continue
                   if entry.get('content-hint', '').upper() == 'EF57347C-0000-11AA-AA11-00306543ECAC':
-                      containers.add(dev.removeprefix('/dev/'))
-                  else:
-                      physical.add(dev.removeprefix('/dev/'))
-              if len(physical) != 1 or len(containers) > 1:
-                  sys.exit(f'unexpected attachment physical={physical} containers={containers}')
-              store = physical.pop()
-              reference = next(iter(containers), None)
+                      continue
+                  whole.append(dev.removeprefix('/dev/'))
+              if len(whole) != 1:
+                  sys.exit(f'unexpected whole disks {whole} in {attached.get("system-entities", [])}')
+              store = whole[0]
+              reference = None
               try:
                   deadline = time.monotonic() + 30
                   container = None
