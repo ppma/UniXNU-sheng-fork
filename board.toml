@@ -14,8 +14,8 @@
 
 
 ["userdata"]
-"first_lba" = 3094592
-"last_lba" = 33550876
+"first_lba" = 3094784
+"last_lba" = 34350591
 "lba_bytes" = 4096
 
 
@@ -371,7 +371,7 @@ ramdisk_max_bytes = 199229440
 # The macOS seed keeps the Data template's owners, so it is made as root (runtime.py prints the command).
 "data_seed_tool" = "scripts/make-macos-data-seed.py"
 "skip_setup" = true
-# userdata is sized to sda29 only (3094592-33550876, 116.18 GiB) so the Linux rootfs on sda30 stays intact.
+# userdata is sized to sda29 only (3094784-34350591, 119.23 GiB; sda30 starts at 34350592) so the Linux rootfs stays intact.
 # The persistent Data store sits below the 1 GiB log reserve at the end of userdata and must clear the root image
 # (16.4 GiB with OS, SystemOS, App and their .vroot tables); 90 GiB leaves ~8.8 GiB of headroom.
 "data_gib" = 90
