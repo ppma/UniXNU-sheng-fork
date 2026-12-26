@@ -1,0 +1,102 @@
+name: Shrink sheng Data seed
+on:
+  workflow_dispatch:
+    inputs:
+      gib:
+        description: 'Target Data seed size in GiB'
+        required: true
+        default: '90'
+      runner:
+        description: 'macOS runner label'
+        required: true
+        default: 'macos-15'
+jobs:
+  shrink:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:/n          ref: seed-tools
+      - name: Shrink packed APFS Data seed
+        env:
+          TARGET_GIB: ${{ inputs.gib }}
+        run: |
+          python3 - <<'PY'
+          import json, os, plistlib, subprocess, sys, tempfile, time, uuid
+          from pathlib import Path
+          sys.path.insert(0, 'seed-tools')
+          import packed_ramdisk
+          GIB = 1024**3
+          MIB = 1024**2
+          target = int(os.environ['TARGET_GIB']) * GIB
+          blob = Path('seed-tools/base.dbr').read_bytes()
+          logical, extents = packed_ramdisk.regions(blob)
+          print(f'base logical={logical} ({logical/GIB:.2f} GiB) extents={len(extents)} target={target/GIB:.0f} GiB', flush=True)
+          if target >= logical:
+              sys.exit('target must be smaller than base')
+          if not 3 <= int(os.environ['TARGET_GIB']) <= 1024:
+              sys.exit('target out of bounds')
+          with tempfile.TemporaryDirectory(prefix='seed-shrink-') as td:
+              raw = Path(td) / 'seed.raw'
+              with raw.open('wb') as handle:
+                  handle.truncate(logical)
+                  for offset, data in extents:
+                      handle.seek(offset)
+                      handle.write(data)
+              with raw.open('rb') as handle:
+                  header = handle.read(4096)
+              if header[32:36] != b'NXSB':
+                  sys.exit('base seed does not start with an APFS container')
+              container_uuid = str(uuid.UUID(bytes=header[72:88]))
+              attached = plistlib.loads(subprocess.check_output([
+                  'hdiutil', 'attach', '-imagekey', 'diskimage-class=CRawDiskImage',
+                  '-nomount', '-nobrowse', '-plist', str(raw)]))
+              physical, containers = set(), set()
+              for entry in attached.get('system-entities', []):
+                  dev = entry.get('dev-entry', '')
+                  if not dev.startswith('/dev/disk'):
+                      continue
+                  if entry.get('content-hint', '').upper() == 'EF57347C-0000-11AA-AA11-00306543ECAC':
+                      containers.add(dev.removeprefix('/dev/'))
+                  else:
+                      physical.add(dev.removeprefix('/dev/'))
+              if len(physical) != 1 or len(containers) > 1:
+                  sys.exit(f'unexpected attachment physical={physical} containers={containers}')
+              store = physical.pop()
+              reference = next(iter(containers), None)
+              try:
+                  deadline = time.monotonic() + 30
+                  container = None
+                  while time.monotonic() < deadline:
+                      listing = plistlib.loads(subprocess.check_output(['diskutil', 'apfs', 'list', '-plist', reference or store]))
+                      for entry in listing.get('Containers', []):
+                          if entry.get('APFSContainerUUID', '').lower() != container_uuid.lower():
+                              continue
+                          if any(p.get('DeviceIdentifier') == store for p in entry.get('PhysicalStores', [])):
+                              container = entry['ContainerReference']
+                      if container:
+                          break
+                      time.sleep(0.5)
+                  if not container:
+                      sys.exit(f'APFS container {container_uuid} not found on {store}')
+                  print('resizing', container, 'to', target // MIB, 'MiB', flush=True)
+                  subprocess.run(['diskutil', 'apfs', 'resizeContainer', container, f'{target // MIB}M'], check=True)
+                  with raw.open('rb') as handle:
+                      header = handle.read(4096)
+                  if header[32:36] != b'NXSB' or str(uuid.UUID(bytes=header[72:88])) != container_uuid:
+                      sys.exit('container changed during resize')
+                  block_size = int.from_bytes(header[36:40], 'little')
+                  blocks = int.from_bytes(header[40:48], 'little')
+                  if block_size != 4096 or blocks * block_size > target or blocks * block_size < target - 64 * MIB:
+                      sys.exit(f'container is {blocks * block_size} bytes, not ~{target}')
+                  print('new container bytes', blocks * block_size, flush=True)
+                  report = packed_ramdisk.pack(raw, Path('data-90g.dbr'))
+                  print(json.dumps(report, indent=2), flush=True)
+              finally:
+                  subprocess.run(['hdiutil', 'detach', store, '-force'], capture_output=True)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: data-seed-${{ inputs.gib }}g
+          path: data-90g.dbr
+          compression-level: 0
+          retention-days: 7
